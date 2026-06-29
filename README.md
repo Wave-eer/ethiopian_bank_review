@@ -1,11 +1,11 @@
 # Ethiopian Banks Reviews Scraper & Sentiment Analysis
 
 This project collects, cleans, and analyzes customer reviews from the Google Play Store for three major Ethiopian banks:
-1. **Commercial Bank of Ethiopia (CBE)** - App ID: `et.com.cbe.superapp`
-2. **Bank of Abyssinia (BOA)** - App ID: `com.boa.mobile`
-3. **Dashen Bank** - App ID: `com.dashen.mobile`
+1. **Commercial Bank of Ethiopia (CBE)** - App ID: `prod.cbe.birr` (CBEBirr Plus)
+2. **Bank of Abyssinia (BOA)** - App ID: `com.boa.boaMobileBanking` (BoA Mobile)
+3. **Dashen Bank** - App ID: `com.dashen.dashensuperapp` (Dashen Bank Super App)
 
-It implements data collection, text preprocessing, VADER-based sentiment analysis, and TF-IDF thematic keyword extraction.
+It implements data collection, text preprocessing, a modular NLP pipeline, VADER-based sentiment analysis, TF-IDF thematic keyword extraction, PostgreSQL loading, and visual insights.
 
 ## Project Structure
 ```text
@@ -14,13 +14,20 @@ ethiopian_banks_reviews/
 │   └── workflows/
 │       └── unittests.yml       # CI/CD configuration to run unit tests
 ├── data/                       # Scraped and processed CSV data (git-ignored)
-├── notebooks/                  # Jupyter notebooks for exploration and analysis
+├── notebooks/
+│   └── images/                 # Generated visualization charts (git-ignored/documented)
+├── reports/
+│   └── insights_recommendations.md # Analysis of satisfaction drivers & recommendations
 ├── scripts/
 │   ├── scrape_reviews.py       # Scrapes reviews from Google Play Store
 │   ├── preprocess_data.py      # Cleans reviews (dedupes, drops missing values, formats date)
-│   └── sentiment_thematic_analysis.py # Performs VADER sentiment analysis and TF-IDF
+│   ├── sentiment_thematic_analysis.py # Performs VADER sentiment analysis, TF-IDF, and maps themes
+│   ├── insert_data.py          # Inserts preprocessed & analyzed reviews into PostgreSQL
+│   └── generate_insights.py    # Generates sentiment and theme distribution plots
 ├── src/
-│   └── preprocessing.py        # Reusable preprocessing library function
+│   ├── preprocessing.py        # Reusable preprocessing library function
+│   ├── nlp_pipeline.py         # Modular tokenization, stop-word removal, and lemmatization
+│   └── schema.sql              # PostgreSQL schema defining tables and constraints
 ├── tests/
 │   └── test_preprocessing.py   # Unit tests for the preprocessing stage
 ├── .gitignore                  # Prevents committing datasets, virtual envs, etc.
@@ -36,44 +43,54 @@ ethiopian_banks_reviews/
    ```
 3. Run tests to ensure everything is configured properly:
    ```bash
-   pytest
+   python -m pytest
    ```
 
-## Scraping Methodology & Date Range
-- **Source:** Google Play Store reviews accessed programmatically via the `google-play-scraper` Python package.
-- **Languages:** Focuses primarily on reviews available in the default locale context.
-- **Date Range:** The reviews represent the most recent customer reviews spanning back through the historical limit of the API's retrieval scope (typically up to the last 250 latest reviews per app, or approximately the last several months up to the current date).
-- **Target Fields Collected:**
-  - `review_id`: Unique review ID (hash)
-  - `review_text`: The body of the review
-  - `rating`: Star rating (1 to 5)
-  - `date`: Timestamp normalized to `YYYY-MM-DD`
-  - `bank_name`: Identified target bank
-  - `source`: Platform source ("Google Play Store")
+---
 
-## Scraping Limitations
-- **API Pagination Limits:** Google Play Store pagination limits how far back reviews can be fetched reliably in a single run (capped at standard query count sizes to prevent timeouts).
-- **Language / Encoding:** Some reviews are written in Amharic, Latinized Amharic, or English, causing mix-ups in sentiment analysis dictionaries (VADER is primarily tuned for English).
-- **Locale Bias:** Play Store reviews vary depending on country IP or user settings; results are targeted with US/Global filters to maximize retrieval consistency.
+## 🗄️ PostgreSQL Database Setup (Task 3)
 
-## Usage
-### 1. Scraping
-Run the scraping script:
+The database schema is defined in [src/schema.sql](src/schema.sql) and contains two tables: `banks` and `reviews` with appropriate Primary and Foreign Key constraints.
+
+### Schema Description
+- **`banks`**: Stores metadata for each bank app.
+  - `bank_id` (VARCHAR(50), PRIMARY KEY)
+  - `bank_name` (VARCHAR(100))
+  - `app_name` (VARCHAR(100))
+- **`reviews`**: Stores cleaned and analyzed customer reviews.
+  - `review_id` (VARCHAR(100), PRIMARY KEY)
+  - `bank_id` (VARCHAR(50), FOREIGN KEY referencing `banks(bank_id)`)
+  - `review_text` (TEXT)
+  - `rating` (INTEGER)
+  - `review_date` (DATE)
+  - `sentiment_label` (VARCHAR(20))
+  - `sentiment_score` (NUMERIC(5,4))
+  - `identified_theme` (VARCHAR(50))
+  - `source` (VARCHAR(50))
+
+### Connection & Loading Instructions
+Ensure you have a running PostgreSQL instance and a database created (e.g., `bank_reviews_db`).
+
+1. Create the database tables:
+   ```bash
+   psql -U postgres -d bank_reviews_db -f src/schema.sql
+   ```
+2. Run the database insertion script:
+   ```bash
+   python scripts/insert_data.py
+   ```
+   *Note: Database parameters (`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS`) can be customized by exporting corresponding environment variables in your terminal shell.*
+
+---
+
+## 📈 Visualizations & Insights (Task 4)
+
+Run the insights generator to create analysis plots:
 ```bash
-python scripts/scrape_reviews.py
+python scripts/generate_insights.py
 ```
-This writes raw data to `data/raw_reviews.csv`.
+This saves visualization charts inside `notebooks/images/` and outputs detailed statistics to your console:
+- **`sentiment_distribution.png`**: Breakdown of Positive, Neutral, and Negative sentiments across CBE, BOA, and Dashen Bank.
+- **`theme_frequency.png`**: Highlighting frequencies of identified user themes (App Performance, UI & UX Design, Transactions & Payments, Customer Support).
 
-### 2. Preprocessing
-Clean the raw data:
-```bash
-python scripts/preprocess_data.py
-```
-This removes duplicate reviews by ID, filters out empty reviews, formats the dates into `YYYY-MM-DD`, and outputs `data/preprocessed_reviews.csv`.
-
-### 3. Sentiment & Thematic Analysis
-Run the sentiment and theme analysis:
-```bash
-python scripts/sentiment_thematic_analysis.py
-```
-This runs VADER sentiment analysis to compute compound scores and classifies reviews as Positive, Negative, or Neutral. It then runs TF-IDF keyword extraction per bank to highlight common user themes, saving the final table to `data/analyzed_reviews.csv`.
+Read the full reports on drivers, pain points, and concrete product recommendations per bank inside [reports/insights_recommendations.md](reports/insights_recommendations.md).

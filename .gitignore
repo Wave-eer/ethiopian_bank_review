@@ -1,0 +1,18 @@
+# Exclude data files
+data/
+*.csv
+*.xlsx
+*.json
+*.db
+*.sqlite
+
+# Exclude virtual environments
+venv/
+.venv/
+env/
+__pycache__/
+*.pyc
+
+# IDEs
+.vscode/
+.idea/

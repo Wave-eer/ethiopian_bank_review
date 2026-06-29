@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """
 Performs:
-1. Sentiment analysis using VADER (vaderSentiment).
-2. Thematic analysis (keyword extraction) using TF-IDF (scikit-learn).
+1. Sentiment analysis using VADER.
+2. Thematic analysis (keyword extraction) using TF-IDF.
+3. Theme identification using the modular NLP Pipeline.
+
 Saves output to 'data/analyzed_reviews.csv'.
 """
 
@@ -12,10 +14,41 @@ import pandas as pd
 from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 from sklearn.feature_extraction.text import TfidfVectorizer
 
+# Import the NLP pipeline
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+from src.nlp_pipeline import process_text
+
+# Theme mapping based on key lemma keywords (3-5 themes per bank)
+THEME_KEYWORDS = {
+    "App Performance": {"slow", "crash", "freeze", "load", "speed", "lag", "bug", "error", "fail", "network", "server"},
+    "Transactions & Payments": {"transfer", "money", "pay", "send", "receive", "transaction", "birr", "deposit", "withdraw"},
+    "UI & UX Design": {"easy", "simple", "interface", "design", "clean", "update", "screen", "feature", "navigate"},
+    "Customer Support": {"support", "help", "service", "customer", "staff", "branch", "call", "agent", "response"}
+}
+
+def identify_theme(text):
+    """
+    Identifies the review theme using lemmatized tokens from the NLP Pipeline.
+    If no keywords match, defaults to 'General Feedback'.
+    """
+    lemmas = process_text(text)
+    
+    # Count keyword occurrences for each theme
+    theme_scores = {theme: 0 for theme in THEME_KEYWORDS}
+    for lemma in lemmas:
+        for theme, keywords in THEME_KEYWORDS.items():
+            if lemma in keywords:
+                theme_scores[theme] += 1
+                
+    # Find the theme with the highest score
+    best_theme = max(theme_scores, key=theme_scores.get)
+    if theme_scores[best_theme] > 0:
+        return best_theme
+    return "General Feedback"
+
 def run_sentiment_analysis(df):
     """
     Performs sentiment analysis using VADER.
-    Adds 'sentiment_score' and 'sentiment_label' columns to the dataframe.
     """
     print("Running Sentiment Analysis...")
     analyzer = SentimentIntensityAnalyzer()
@@ -24,12 +57,10 @@ def run_sentiment_analysis(df):
     labels = []
     
     for text in df['review_text']:
-        # VADER polarity score dictionary: {'neg', 'neu', 'pos', 'compound'}
-        pol_scores = analyzer.polarity_scores(text)
+        pol_scores = analyzer.polarity_scores(str(text))
         compound = pol_scores['compound']
         scores.append(compound)
         
-        # Label classification based on compound score
         if compound >= 0.05:
             labels.append("Positive")
         elif compound <= -0.05:
@@ -46,8 +77,6 @@ def run_thematic_analysis(df):
     Extracts top keywords using TF-IDF for each bank.
     """
     print("\nRunning Thematic Analysis (TF-IDF)...")
-    
-    # We want to extract keywords for each unique bank
     banks = df['bank_name'].unique()
     
     for bank in banks:
@@ -58,24 +87,21 @@ def run_thematic_analysis(df):
             print("Not enough reviews to perform TF-IDF.")
             continue
             
-        # Use TfidfVectorizer with English stop words
-        vectorizer = TfidfVectorizer(stop_words='english', max_features=20)
-        tfidf_matrix = vectorizer.fit_transform(bank_reviews)
+        # Use modular NLP pipeline output to join tokens for vectorization
+        processed_corpus = [" ".join(process_text(r)) for r in bank_reviews]
         
-        # Get feature names (words)
+        vectorizer = TfidfVectorizer(max_features=20)
+        tfidf_matrix = vectorizer.fit_transform(processed_corpus)
+        
         feature_names = vectorizer.get_feature_names_out()
-        
-        # Sum TF-IDF scores for each word across all reviews of this bank
         sums = tfidf_matrix.sum(axis=0)
         data = []
         for col, term in enumerate(feature_names):
             data.append((term, sums[0, col]))
             
-        # Sort words by TF-IDF score
         ranking = pd.DataFrame(data, columns=['term', 'rank'])
         ranking = ranking.sort_values('rank', ascending=False)
         
-        # Print top 10 keywords
         top_10 = ranking.head(10)
         for idx, row in top_10.iterrows():
             print(f"  {row['term']}: {row['rank']:.4f}")
@@ -93,6 +119,14 @@ def main():
     
     # Run sentiment analysis
     df = run_sentiment_analysis(df)
+    
+    # Run theme identification using NLP Pipeline mapping
+    print("Identifying themes using modular NLP Pipeline...")
+    df['identified_theme'] = df['review_text'].apply(identify_theme)
+    
+    # Document distribution of themes per bank
+    print("\nTheme distribution by bank:")
+    print(df.groupby(['bank_name', 'identified_theme']).size().unstack(fill_value=0))
     
     # Run thematic analysis (TF-IDF keyword extraction)
     run_thematic_analysis(df)
